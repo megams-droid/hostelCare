@@ -1,0 +1,317 @@
+{
+  "name": "HostelCare AI – Smart Hostel Complaint Voice Workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "hostelcare-voice-call",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-webhook-incoming",
+      "name": "1. Incoming Voice Call",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 300],
+      "webhookId": "hostelcare-voice-call"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-has-transcript",
+              "leftValue": "={{ $json.body.transcript || $json.body.SpeechResult || $json.body.text || '' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-if-transcript",
+      "name": "2a. Transcript Already Present?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [440, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/audio/transcriptions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "audio"
+            },
+            {
+              "name": "model",
+              "value": "whisper-1"
+            },
+            {
+              "name": "language",
+              "value": "en"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "node-stt-whisper",
+      "name": "2b. Speech-to-Text (Whisper)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 440]
+    },
+    {
+      "parameters": {
+        "jsCode": "const webhookData = $('1. Incoming Voice Call').first().json;\nconst body = webhookData.body || webhookData;\nconst transcript = $json.text || body.transcript || body.SpeechResult || body.text || '';\nreturn [{\n  json: {\n    session_id: body.session_id || body.CallSid || ('sess_' + Date.now()),\n    caller_phone: body.caller_phone || body.From || '',\n    transcript: transcript.trim(),\n    collected: body.collected || {},\n    history: body.history || []\n  }\n}];"
+      },
+      "id": "node-normalize",
+      "name": "2c. Normalize Speech Transcript",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [920, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/interactions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "x-goog-api-key",
+              "value": "={{ $env.GEMINI_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  model: 'gemini-3.8-flash',\n  system_instruction: 'You are HostelCare AI – Smart Hostel Complaint Assistant. Politely collect: student_name, register_number, hostel_block, room_number, category (must be one of: Electrical problems, Water supply issues, Plumbing problems, Wi-Fi and internet issues, Room cleaning, Food and dining problems, Furniture damage, Security concerns, Other hostel-related issues), issue_description, immediate_safety_concern (boolean), and confirm details before registration. Return ONLY valid JSON with keys: reply, student_name, register_number, hostel_block, room_number, category, issue_description, immediate_safety_concern, priority (Critical|High|Medium|Low), confirmed (boolean).',\n  input: 'Current collected: ' + JSON.stringify($json.collected) + '\\nStudent said: ' + $json.transcript\n}) }}",
+        "options": {}
+      },
+      "id": "node-ai-agent",
+      "name": "3. AI Agent (Gemini 3.8 Flash)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1160, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const norm = $('2c. Normalize Speech Transcript').first().json;\nconst outputs = $json.outputs || [];\nlet rawText = '';\nfor (const out of outputs) {\n  if (out.type === 'text') rawText = out.text || '';\n}\nlet parsed = {};\ntry {\n  const m = rawText.match(/\\{[\\s\\S]*\\}/);\n  parsed = m ? JSON.parse(m[0]) : {};\n} catch (e) {\n  parsed = { reply: rawText || 'Could you please repeat that?', confirmed: false };\n}\n\nconst slaMap = {\n  Critical: 'Within 15–30 minutes (Emergency Dispatch)',\n  High: 'Within 2–4 hours',\n  Medium: 'Within 12–24 hours',\n  Low: 'Within 24–48 hours'\n};\nconst priority = slaMap[parsed.priority] ? parsed.priority : (parsed.immediate_safety_concern ? 'Critical' : 'Medium');\nconst staticData = $getWorkflowStaticData('global');\nlet seq = staticData.lastSeq || 1024;\nlet complaintId = '';\nif (parsed.confirmed) {\n  seq += 1;\n  staticData.lastSeq = seq;\n  complaintId = 'HC' + seq;\n}\n\nreturn [{\n  json: {\n    session_id: norm.session_id,\n    caller_phone: norm.caller_phone,\n    complaint_id: complaintId,\n    timestamp: new Date().toISOString(),\n    student_name: parsed.student_name || '',\n    register_number: parsed.register_number || '',\n    hostel_block: parsed.hostel_block || '',\n    room_number: parsed.room_number || '',\n    category: parsed.category || 'Other hostel-related issues',\n    issue_description: parsed.issue_description || '',\n    immediate_safety_concern: parsed.immediate_safety_concern ? 'Yes' : 'No',\n    priority,\n    estimated_response_timeframe: slaMap[priority],\n    status: 'Open',\n    confirmed: Boolean(parsed.confirmed),\n    reply: parsed.confirmed\n      ? `Your complaint has been successfully registered. Your complaint ID is ${complaintId}. Based on ${priority} priority, our estimated response timeframe is ${slaMap[priority]}. The hostel maintenance team will be notified. Thank you for contacting HostelCare AI!`\n      : (parsed.reply || 'Could you please clarify your hostel complaint details?')\n  }\n}];"
+      },
+      "id": "node-generate-id",
+      "name": "4. Generate Complaint ID & SLA",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1400, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-confirmed",
+              "leftValue": "={{ $json.confirmed }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-if-confirmed",
+      "name": "5. Is Complaint Confirmed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1640, 300]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.GOOGLE_SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "HostelComplaints",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Complaint ID": "={{ $json.complaint_id }}",
+            "Timestamp": "={{ $json.timestamp }}",
+            "Student Name": "={{ $json.student_name }}",
+            "Register Number": "={{ $json.register_number }}",
+            "Hostel Block": "={{ $json.hostel_block }}",
+            "Room Number": "={{ $json.room_number }}",
+            "Category": "={{ $json.category }}",
+            "Issue Description": "={{ $json.issue_description }}",
+            "Immediate Safety Concern": "={{ $json.immediate_safety_concern }}",
+            "Priority": "={{ $json.priority }}",
+            "Estimated Response Timeframe": "={{ $json.estimated_response_timeframe }}",
+            "Status": "={{ $json.status }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "node-google-sheets",
+      "name": "6. Save to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [1900, 180]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({\n  session_id: $('4. Generate Complaint ID & SLA').first().json.session_id,\n  reply: $('4. Generate Complaint ID & SLA').first().json.reply,\n  confirmed: $('4. Generate Complaint ID & SLA').first().json.confirmed,\n  complaint_id: $('4. Generate Complaint ID & SLA').first().json.complaint_id,\n  priority: $('4. Generate Complaint ID & SLA').first().json.priority,\n  estimated_response_timeframe: $('4. Generate Complaint ID & SLA').first().json.estimated_response_timeframe\n}) }}",
+        "options": {}
+      },
+      "id": "node-respond",
+      "name": "7. Respond to Voice Caller",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [2160, 300]
+    }
+  ],
+  "connections": {
+    "1. Incoming Voice Call": {
+      "main": [
+        [
+          {
+            "node": "2a. Transcript Already Present?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2a. Transcript Already Present?": {
+      "main": [
+        [
+          {
+            "node": "2c. Normalize Speech Transcript",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "2b. Speech-to-Text (Whisper)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2b. Speech-to-Text (Whisper)": {
+      "main": [
+        [
+          {
+            "node": "2c. Normalize Speech Transcript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2c. Normalize Speech Transcript": {
+      "main": [
+        [
+          {
+            "node": "3. AI Agent (Gemini 3.8 Flash)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3. AI Agent (Gemini 3.8 Flash)": {
+      "main": [
+        [
+          {
+            "node": "4. Generate Complaint ID & SLA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "4. Generate Complaint ID & SLA": {
+      "main": [
+        [
+          {
+            "node": "5. Is Complaint Confirmed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "5. Is Complaint Confirmed?": {
+      "main": [
+        [
+          {
+            "node": "6. Save to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "7. Respond to Voice Caller",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "6. Save to Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "7. Respond to Voice Caller",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
+

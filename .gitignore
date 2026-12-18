@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.DS_Store
+data/config.json
+data/complaints.json
+data/complaints.csv
+.env
+

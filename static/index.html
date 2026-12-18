@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HostelCare AI – Smart Hostel Complaint Assistant</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-badge">HC</div>
+      <div>
+        <h1>HostelCare AI</h1>
+        <p>Smart Hostel Complaint Voice Assistant</p>
+      </div>
+    </div>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="voice" type="button">Voice Call Studio</button>
+      <button class="tab" data-tab="dashboard" type="button">Warden Dashboard <span id="badge-open" class="pill-count">0</span></button>
+      <button class="tab" data-tab="automation" type="button">n8n &amp; Google Sheets</button>
+    </nav>
+
+    <div class="server-pill" id="server-status-pill">
+      <span class="dot live"></span>
+      <span id="live-url-label">Live</span>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- TAB 1: VOICE CALL STUDIO -->
+    <section id="tab-voice" class="tab-panel active">
+      <div class="voice-grid">
+        <!-- Left: Voice Call Panel -->
+        <div class="card call-card">
+          <div class="card-header">
+            <div>
+              <h2>AI Voice Call</h2>
+              <p class="muted" id="call-status-text">Ready to start a student complaint call</p>
+            </div>
+            <div class="call-controls-top">
+              <label class="toggle-chip" title="Speak agent responses aloud using browser TTS">
+                <input type="checkbox" id="tts-toggle" checked />
+                <span>Voice Output</span>
+              </label>
+              <label class="toggle-chip" title="Automatically listen again after agent finishes speaking">
+                <input type="checkbox" id="handsfree-toggle" checked />
+                <span>Hands-Free</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="orb-stage">
+            <button id="call-btn" class="orb-btn idle" type="button" aria-label="Start Voice Call">
+              <span class="orb-ring"></span>
+              <span class="orb-core">
+                <svg id="mic-icon" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                  <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                  <line x1="12" y1="19" x2="12" y2="23"/>
+                  <line x1="8" y1="23" x2="16" y2="23"/>
+                </svg>
+              </span>
+            </button>
+            <div class="orb-caption" id="orb-caption">Click to Start Call</div>
+            <div class="action-row">
+              <button id="mic-ptt-btn" class="btn secondary" type="button" disabled>Speak Now</button>
+              <button id="demo-btn" class="btn ghost" type="button">Run Sample Call (Mega)</button>
+              <button id="end-call-btn" class="btn danger-outline" type="button" disabled>End Call</button>
+            </div>
+          </div>
+
+          <div class="transcript-box" id="transcript-box">
+            <div class="empty-state">Start a voice call or click <strong>Run Sample Call (Mega)</strong> to preview the complete conversation flow.</div>
+          </div>
+
+          <form id="text-turn-form" class="chat-input-row">
+            <input
+              id="text-turn-input"
+              type="text"
+              placeholder="Or type what the student says (e.g., I have a problem with the electricity in my room)..."
+              autocomplete="off"
+              disabled
+            />
+            <button id="text-send-btn" class="btn primary" type="submit" disabled>Send</button>
+          </form>
+        </div>
+
+        <!-- Right: Live Extracted Ticket -->
+        <aside class="card ticket-card">
+          <div class="card-header">
+            <div>
+              <h2>Live Complaint Ticket</h2>
+              <p class="muted">Auto-populated during conversation</p>
+            </div>
+            <span id="ticket-id-badge" class="badge neutral">Pending ID</span>
+          </div>
+
+          <dl class="ticket-fields">
+            <div class="field-row">
+              <dt>Student Name</dt>
+              <dd id="f-name" class="empty-val">Waiting…</dd>
+            </div>
+            <div class="field-row">
+              <dt>Register Number</dt>
+              <dd id="f-reg" class="empty-val">Waiting…</dd>
+            </div>
+            <div class="field-row">
+              <dt>Hostel Block &amp; Room</dt>
+              <dd id="f-loc" class="empty-val">Waiting…</dd>
+            </div>
+            <div class="field-row">
+              <dt>Category</dt>
+              <dd id="f-cat" class="empty-val">Waiting…</dd>
+            </div>
+            <div class="field-row">
+              <dt>Issue Description</dt>
+              <dd id="f-issue" class="empty-val">Waiting…</dd>
+            </div>
+            <div class="field-row">
+              <dt>Immediate Safety Concern</dt>
+              <dd id="f-safety" class="empty-val">Waiting…</dd>
+            </div>
+            <div class="field-row">
+              <dt>Priority &amp; SLA Timeframe</dt>
+              <dd id="f-sla" class="empty-val">Medium (12–24 hrs)</dd>
+            </div>
+            <div class="field-row">
+              <dt>Google Sheets Sync</dt>
+              <dd id="f-sync" class="empty-val">On confirmation</dd>
+            </div>
+          </dl>
+
+          <div class="categories-strip">
+            <h3>Supported Categories</h3>
+            <div class="chip-grid" id="category-chips"></div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- TAB 2: WARDEN & MAINTENANCE DASHBOARD -->
+    <section id="tab-dashboard" class="tab-panel">
+      <div class="kpi-grid">
+        <div class="card kpi">
+          <span class="kpi-label">Total Complaints</span>
+          <strong id="kpi-total">0</strong>
+        </div>
+        <div class="card kpi">
+          <span class="kpi-label">Open / Active</span>
+          <strong id="kpi-open">0</strong>
+        </div>
+        <div class="card kpi">
+          <span class="kpi-label">Critical / High</span>
+          <strong id="kpi-urgent">0</strong>
+        </div>
+        <div class="card kpi">
+          <span class="kpi-label">Resolved</span>
+          <strong id="kpi-resolved">0</strong>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header wrap">
+          <div>
+            <h2>Hostel Complaint Register</h2>
+            <p class="muted">For Wardens, Maintenance Staff &amp; Administrators</p>
+          </div>
+          <div class="filter-bar">
+            <select id="filter-status">
+              <option value="">All Statuses</option>
+              <option value="Open">Open</option>
+              <option value="In Progress">In Progress</option>
+              <option value="Resolved">Resolved</option>
+            </select>
+            <select id="filter-priority">
+              <option value="">All Priorities</option>
+              <option value="Critical">Critical</option>
+              <option value="High">High</option>
+              <option value="Medium">Medium</option>
+              <option value="Low">Low</option>
+            </select>
+            <select id="filter-category">
+              <option value="">All Categories</option>
+            </select>
+            <a class="btn secondary" href="/api/complaints/export.csv" download>Export CSV (Google Sheets)</a>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Student</th>
+                <th>Location</th>
+                <th>Category</th>
+                <th>Issue</th>
+                <th>Priority &amp; SLA</th>
+                <th>Google Sheets</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="complaints-tbody">
+              <tr><td colspan="8" class="empty-cell">No complaints registered yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: N8N & GOOGLE SHEETS AUTOMATION -->
+    <section id="tab-automation" class="tab-panel">
+      <div class="auto-grid">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Live Endpoints &amp; Webhook URLs</h2>
+              <p class="muted">Connect Twilio, n8n, or Google Sheets directly to this running instance</p>
+            </div>
+          </div>
+
+          <div class="url-list" id="url-list"></div>
+
+          <div class="pipeline-box">
+            <h3>n8n Automation Pipeline</h3>
+            <div class="pipeline-steps">
+              <div class="step"><span>1</span> Incoming Voice Call (Webhook / Twilio)</div>
+              <div class="step"><span>2</span> Speech-to-Text (Whisper / Gemini Transcribe)</div>
+              <div class="step"><span>3</span> AI Agent (Category, Details &amp; Urgency)</div>
+              <div class="step"><span>4</span> Generate HC-ID &amp; SLA Timeframe</div>
+              <div class="step"><span>5</span> Append Row to Google Sheets + Reply</div>
+            </div>
+            <div class="action-row left">
+              <a class="btn primary" href="/api/downloads/n8n-workflow" download>Download n8n Workflow (.json)</a>
+              <a class="btn secondary" href="/api/downloads/google-apps-script" download>Download Google Apps Script (Code.gs)</a>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Integration Settings</h2>
+              <p class="muted">Automatically forward every registered complaint to n8n or Google Sheets</p>
+            </div>
+          </div>
+
+          <form id="config-form" class="config-form">
+            <label>
+              <span>Google Sheets Apps Script Web App URL (Direct Zero-Auth Sync)</span>
+              <input id="cfg-gs-url" type="url" placeholder="https://script.google.com/macros/s/.../exec" />
+            </label>
+            <label>
+              <span>n8n Production Webhook URL</span>
+              <input id="cfg-n8n-url" type="url" placeholder="https://your-n8n.example.com/webhook/hostelcare-voice-call" />
+            </label>
+            <label>
+              <span>Optional Gemini API Key (for Gemini 3.8 Flash NLU enhancement)</span>
+              <input id="cfg-gemini-key" type="password" placeholder="Leave blank to use built-in offline NLU" />
+              <small id="cfg-gemini-status" class="muted"></small>
+            </label>
+            <div class="action-row left">
+              <button class="btn primary" type="submit">Save Integration Settings</button>
+              <span id="cfg-save-msg" class="muted"></span>
+            </div>
+          </form>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
+

@@ -1,0 +1,2 @@
+"""HostelCare AI package."""
+
